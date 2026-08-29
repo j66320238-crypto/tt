@@ -211,6 +211,70 @@ class ElementSelectionUtils:
 	def get_all_misc_cards(self):
 		return self._container_by_id("moreactivities").find_elements(By.TAG_NAME, "a")
 
+	# ------------------------------------------------------------------
+	# extra point cards (popular now / trending — best effort)
+	# ------------------------------------------------------------------
+
+	# Candidate container ids kuch Rewards variants me 'Popular now' / trending
+	# section ke liye. Jo milta hai use karo, jo nahi woh skip.
+	EXTRA_CARD_CONTAINER_IDS = ("popularnow", "popular-today", "exploremore", "trendingnow")
+
+	EXTRA_CARD_HEADINGS = ("popular now", "trending now", "more to explore", "explore more")
+
+	def get_all_extra_cards(self) -> list[WebElement]:
+		"""Extra point cards dhundo (best effort).
+
+		#moreactivities ke bahar wale cards (e.g. 'Popular now' / 'Trending').
+		Kuch bhi na mile toh EMPTY list — kabhi raise nahi karta, taaki run
+		kabhi na ruke. Duplicates hain toh upar wala pass unhe complete hone pe
+		skip kar deta hai, isliye double-click ka koi risk nahi.
+		"""
+		collected: list[WebElement] = []
+
+		for element_id in self.EXTRA_CARD_CONTAINER_IDS:
+			try:
+				container = self._container_by_id(element_id)
+				collected.extend(container.find_elements(By.TAG_NAME, "a"))
+			except (NoSuchElementException, StaleElementReferenceException):
+				continue
+
+		# Text-based fallback: heading ke neeche wale links (React ids change
+		# hote rehte hain, headings stable hain).
+		if not collected:
+			for heading_text in self.EXTRA_CARD_HEADINGS:
+				try:
+					headings = self.driver.find_elements(
+						By.XPATH,
+						"//h2[contains("
+						"translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), "
+						f"'{heading_text}')]"
+					)
+
+					for heading in headings:
+						try:
+							collected.extend(heading.find_element(By.XPATH, "..").find_elements(By.TAG_NAME, "a"))
+						except StaleElementReferenceException:
+							continue
+				except Exception:
+					continue
+
+		# De-dup by href (same card alag section me repeat nahi hoti dobara).
+		seen, unique = set(), []
+
+		for card in collected:
+			try:
+				href = card.get_attribute("href")
+			except StaleElementReferenceException:
+				href = None
+
+			if href in seen:
+				continue
+
+			seen.add(href)
+			unique.append(card)
+
+		return unique
+
 	def extract_card_descriptions(self, card: WebElement):
 		try:
 			return card.find_element(By.CSS_SELECTOR, "p:nth-child(2)").text

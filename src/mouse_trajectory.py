@@ -428,5 +428,21 @@ class MouseUtils:
 
 		self.move_mouse(move_time, path_fn, visualize)
 
-	def human_like_click(self, time_interval: tuple[int, int]=(200, 300)):
+	def human_like_click(self, time_interval: tuple[int, int]=(200, 300), hesitation: tuple[float, float]=(0.08, 0.45)):
+		# Click se pehle insaan ek chhota moment leta hai (sochta hai "sahi
+		# cheez hai ya nahi"). Ye pause har click pe alag hota hai.
+		time.sleep(random.uniform(*hesitation))
+
+		# Kabhi-kabhi (18%) cursor target pe aane ke baad bhi thoda adjust
+		# hota hai — "last inch adjustment" — phir click. Agar move window ke
+		# bahar chala jaye (edge case) toh silently skip — click fier bhi hota hai.
+		if random.random() < 0.18:
+			try:
+				dx, dy = random.randint(-4, 4), random.randint(-3, 3)
+
+				if dx or dy:
+					ActionChains(self.driver, duration=90).move_by_offset(dx, dy).pause(random.uniform(0.05, 0.2)).perform()
+			except Exception:
+				pass
+
 		ActionChains(self.driver, duration=random.randint(time_interval[0], time_interval[1])).click().perform()

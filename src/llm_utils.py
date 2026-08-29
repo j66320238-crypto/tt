@@ -1,6 +1,9 @@
 from typing import Generator
+import os
 import random
 import ollama
+
+from constants import ROOT
 
 DEFAULT_SYSTEM_PROMPT_FOR_SEARCH_QUEST = (
 	"You are a helpful assistant tasked with creating a search query based on a directive. "
@@ -95,6 +98,14 @@ _CLIENT = ollama.Client(timeout=180)
 
 MAX_EMPTY_RETRIES = 5
 
+# Test/debug ke liye: Ollama ko bilkul bypass karo (sirf offline fallback).
+_FORCE_OFFLINE = False
+
+
+def force_offline():
+	global _FORCE_OFFLINE
+	_FORCE_OFFLINE = True
+
 
 # Model used for query generation. "gemma3:4b" runs fully locally (no Ollama
 # account/signin needed, ~3.3 GB download, runs great on any 6GB+ GPU like an
@@ -144,6 +155,9 @@ def _get_search_query_from_task_description_via_llm(task_description: str) -> st
 
 
 def get_search_query_from_task_description(task_description: str) -> str:
+	if _FORCE_OFFLINE:
+		return _fallback_query_from_description(task_description)
+
 	try:
 		return _get_search_query_from_task_description_via_llm(task_description)
 	except Exception as exc:
@@ -151,6 +165,11 @@ def get_search_query_from_task_description(task_description: str) -> str:
 		return _fallback_query_from_description(task_description)
 
 def get_related_search_queries(seed_word: str, num_queries: int=20) -> Generator[str, None, None]:
+	if _FORCE_OFFLINE:
+		for query in _fallback_related_queries(seed_word, num_queries):
+			yield query
+		return
+
 	messages = [
 		{
 			"role": "system",
@@ -187,7 +206,9 @@ def get_related_search_queries(seed_word: str, num_queries: int=20) -> Generator
 			yield query
 
 NOUNS = [
-	noun.strip().lower() for noun in open("nouns.txt", "r").read().splitlines()
+	noun.strip().lower() for noun in open(
+		os.path.join(ROOT, "nouns.txt"), "r", encoding="utf-8"
+	).read().splitlines()
 	if len(noun.strip()) >= 3
 ]
 

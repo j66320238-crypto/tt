@@ -39,7 +39,26 @@ class KeyboardUtils:
 	def send_keys(self, keys: Iterable[str]):
 		actions = ActionChains(self.driver, duration=0)
 
-		for key in keys:
+		keys = list(keys)
+
+		# Har query ke liye alag typing "mood": kuch queries tez type hoti
+		# hain, kuch slow (real insaan har baar same speed nahi rakhta).
+		speed_mood = random.uniform(0.8, 1.35)
+
+		def scaled_pause(lo: float, hi: float):
+			actions.pause(random.uniform(lo, hi) * speed_mood)
+
+		# Type shuru karne se pehle chhota "sochne" wala pause — insaan query
+		# padhkar type karta hai, turant nahi.
+		actions.pause(random.uniform(0.25, 0.9))
+
+		# Beech me kabhi-kabhi lamba gap (dhyan hatta hai / soch lia).
+		think_index = random.randint(2, max(3, len(keys) // 2)) if len(keys) > 6 else -1
+
+		for index, key in enumerate(keys):
+			if index == think_index and random.random() < 0.35:
+				scaled_pause(0.7, 1.9)
+
 			if (
 				key in QWERTY_ADJACENT
 				and random.random() < TYPO_PROBABILITY
@@ -56,6 +75,13 @@ class KeyboardUtils:
 				self.random_key_pause(actions)
 
 			actions.send_keys(key)
-			self.random_key_pause(actions)
+
+			if key == " ":
+				# Word ke beech me insaan zyada rukta hai.
+				scaled_pause(0.18, 0.55)
+			elif key == Keys.ENTER:
+				actions.pause(random.uniform(0.12, 0.3))
+			else:
+				self.random_key_pause(actions)
 
 		actions.perform()

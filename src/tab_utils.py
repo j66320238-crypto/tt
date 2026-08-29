@@ -1,10 +1,16 @@
 from selenium.common.exceptions import WebDriverException, JavascriptException
 from selenium import webdriver
 
-GHOST_TAB_URLS = (
-	"https://ntp.msn.com/edge/ntp?locale=en-US&title=New%20tab&fre=1&dsp=1&sp=Bing&feed_dis=always&en_widget_reg=false&prerender=1&PC=U531", # has fre
-	"https://ntp.msn.com/edge/ntp?locale=en-US&title=New%20tab&dsp=1&sp=Bing&feed_dis=always&en_widget_reg=false&prerender=1&PC=U531" # no fre
-)
+
+def is_ghost_tab_url(url: str) -> bool:
+	"""Ghost/Edge internal new-tab URLs recognize karo.
+
+	Ye URLs har Edge build me alag-alag params lete hain (feed_dis, PC=...),
+	isliye exact match ke bajaye substring se check karte hain. Ghost tab hone
+	pe tab close nahi hota (Edge ka internal page hota hai) — bas usko
+	ignore karte hain, warning ke liye nahi.
+	"""
+	return "ntp.msn.com/edge/ntp" in (url or "")
 
 class TabUtils:
 	def __init__(self, driver: webdriver.Edge):
@@ -29,7 +35,7 @@ document.dispatchEvent(new Event('visibilitychange'));
 			if handle != current_window and handle not in self.problematic_tabs:
 				self.driver.switch_to.window(handle)
 
-				if self.driver.current_url in GHOST_TAB_URLS:
+				if is_ghost_tab_url(self.driver.current_url):
 					print(f"[INFO] Found ghost tab with handle {handle} and URL {self.driver.current_url}.")
 					continue
 
@@ -46,7 +52,7 @@ document.dispatchEvent(new Event('visibilitychange'));
 			if handle not in exceptions and handle not in self.problematic_tabs:
 				self.driver.switch_to.window(handle)
 
-				if self.driver.current_url in GHOST_TAB_URLS:
+				if is_ghost_tab_url(self.driver.current_url):
 					print(f"[INFO] Found ghost tab with handle {handle} and URL {self.driver.current_url}, not closing.")
 					continue
 

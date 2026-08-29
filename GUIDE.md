@@ -1,5 +1,10 @@
 # Rewards Farmer — Easy Setup Guide (Hinglish)
 
+> ⚠️ **DISCLAIMER:** Ye script Microsoft Rewards ke ToS ke against hai —
+> account ban/suspend ho sakta hai. **Primary account pe kabhi mat chalao**,
+> testing ke liye alag account + VM/alag PC use karo. Pura disclaimer
+> **README.md** me padho. Apne risk pe use karo.
+
 MS Rewards points auto-farm karne ka upgraded version. Ab sab kuch **1-click** hai.
 
 > ⚠️ **Warning:** Apne risk pe use karo. Microsoft automated scripts pe account ban/suspend kar sakta hai. Ye version pehle se zyada human-like hai, but 100% guarantee kabhi nahi hoti.

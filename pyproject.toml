@@ -1,7 +1,7 @@
 [project]
 name = "bing-rewards-bot"
-version = "0.1.0"
-description = "Script to farm MS Rewards points on desktop"
+version = "0.5.0"
+description = "Script to farm MS Rewards points on desktop - polished edition: robust paths, stale-proof clicks, human-like behavior, points summary, MIT"
 authors = [
     {name = "Carl Furtado",email = "user0332@duck.com"}
 ]

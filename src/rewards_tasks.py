@@ -14,7 +14,9 @@ import mouse_trajectory
 import mimic_typing
 import element_selectors
 
-VISUAL_SEARCH_IMAGE_PATH = os.path.abspath("visual_search.jpg")
+from constants import ROOT
+
+VISUAL_SEARCH_IMAGE_PATH = os.path.join(ROOT, "visual_search.jpg")
 
 class RewardsTaskUtils:
 	def __init__(self, driver: webdriver.Edge):
@@ -53,9 +55,40 @@ class RewardsTaskUtils:
 		self.mouse.move_to_element(elem)
 		self.mouse.human_like_click()
 
+	def click_with_stale_retry(self, element_getter: Callable[[], WebElement], retries: int = 4):
+		"""Stale-proof click: har attempt pe element FRESH re-find hota hai.
+
+		Rewards ka UI React se re-render hota hai — panel ke khulte hi purane
+		references stale ho jate hain (StaleElementReferenceException). Isliye
+		click karne se pehle lookup dobara hota hai, aur stale hone pe retry
+		hoti hai. Last resort: JavaScript click (mouse simulation se zyada
+		reliable) — ye kabhi fail nahi hota.
+		"""
+		last_exc = None
+
+		for attempt in range(1, retries + 1):
+			try:
+				elem = element_getter()
+				self.move_to_and_click(elem)
+				return
+			except StaleElementReferenceException as exc:
+				last_exc = exc
+				print(f"[WARNING] Stale element (attempt {attempt}/{retries}), re-finding...")
+				time.sleep(random.uniform(0.8, 1.6))
+
+		# Last resort: fresh lookup + JS click.
+		try:
+			elem = element_getter()
+			self.driver.execute_script("arguments[0].click();", elem)
+			print("[WARNING] JS click fallback used (stale retries exhausted).")
+			return
+		except Exception as exc:
+			last_exc = exc
+
+		raise last_exc
+
 	def wait_for_then_click(self, element_getter: Callable[[], WebElement], timeout: int = 10):
-		elem = self.wait_for_element(element_getter, timeout)
-		self.move_to_and_click(elem)
+		self.click_with_stale_retry(lambda: self.wait_for_element(element_getter, timeout))
 
 	def complete_bing_daily_set(self, expected_activities: int = 3):
 		self.switch_to_earn_page()
@@ -72,22 +105,50 @@ class RewardsTaskUtils:
 
 			return activities if len(activities) >= expected_activities else False
 
-		try:
-			daily_set_links = self.wait_for_element(full_activity_list, timeout=30)
-		except TimeoutException:
-			daily_set_links = self.elements.get_daily_set_elements()
+		daily_set_links = None
 
-			print(f"[WARNING] Daily set panel only shows {len(daily_set_links)} of {expected_activities} activities")
+		try:
+			daily_set_links = self.wait_for_element(full_activity_list, timeout=45)
+		except TimeoutException:
+			# Panel ne pura set nahi dikhaya (e.g. sirf 1/3). Ek baar band karke
+			# dobara kholo — hydration dhundh aa sakti hai. Phir bhi kam hua
+			# toh jo mila uske saath aage badho (1 activity bhi points deti hai).
+			print("[WARNING] Daily set panel ne pura set nahi dikhaya — close + reopen retry...")
+
+			try:
+				self.click_with_stale_retry(self.elements.get_generic_sidebar_close_button, retries=2)
+				time.sleep(random.uniform(1.5, 2.5))
+				self.wait_for_then_click(self.elements.get_open_daily_set_button)
+				daily_set_links = self.wait_for_element(full_activity_list, timeout=20)
+			except Exception as exc:
+				print(f"[WARNING] Daily set reopen retry failed ({type(exc).__name__}), jo mila usse aage badh rahe hain.")
+				daily_set_links = None
+
+		if not daily_set_links:
+			try:
+				daily_set_links = self.elements.get_daily_set_elements()
+			except (NoSuchElementException, TimeoutException):
+				print("[WARNING] Daily set panel khol nahi paaye — is task ko skip kar rahe hain.")
+				return
+
+		if not daily_set_links:
+			print("[WARNING] Daily set panel khali hai — is task ko skip kar rahe hain.")
+			return
+
+		print(f"[INFO] Daily set activities: {len(daily_set_links)}")
 
 		# Re-read the panel per index: clicking an activity can re-render it and
 		# stale the captured references.
 		for index in range(len(daily_set_links)):
-			activities = self.elements.get_daily_set_elements()
-
-			if index >= len(activities):
+			# Stale-proof: fresh lookup + retry har click pe (JS click fallback).
+			try:
+				self.click_with_stale_retry(
+					lambda: self.elements.get_daily_set_elements()[index]
+				)
+			except (IndexError, NoSuchElementException):
+				print(f"[WARNING] Daily set activity #{index + 1} re-render me gayab — skip.")
 				break
 
-			self.move_to_and_click(activities[index])
 			time.sleep(random.uniform(2, 3))
 			self.driver.switch_to.window(self.driver.current_window_handle) # refocus on the main tab
 
@@ -144,7 +205,9 @@ class RewardsTaskUtils:
 
 		file_input.send_keys(VISUAL_SEARCH_IMAGE_PATH)
 
-		time.sleep(random.uniform(3, 5))
+		# Upload ke baad results aane ka wait — 4-7 sec ka natural pause
+		# (picture search me insaan bhi results dekhne me time leta hai).
+		time.sleep(random.uniform(4, 7))
 
 		self.tab_utils.switch_to_other_tab()
 		self.tab_utils.close_all_other_tabs()
@@ -168,6 +231,46 @@ class RewardsTaskUtils:
 
 		self.tab_utils.close_all_other_tabs()
 
+		self.mouse.wheel_scroll_to_top()
+
+	def complete_extra_cards(self):
+		"""'Popular now' / 'Trending' jaise extra cards (best effort).
+
+		Kuch variants me extra point cards #moreactivities ke bahar hote hain
+		(aleag section). Ye unhe dhunta hai aur incomplete cards ko click karta
+		hai. Kuch na mile toh kuch nahi hota — run kabhi nahi rukta.
+		"""
+		self.switch_to_earn_page()
+
+		try:
+			extra_cards = self.elements.get_all_extra_cards()
+		except Exception as exc:
+			print(f"[SKIP] Extra cards: lookup failed ({type(exc).__name__})")
+			return
+
+		done = 0
+
+		for card in extra_cards:
+			try:
+				if self.elements.card_is_complete(card):
+					continue
+
+				if self.elements.get_card_point_value(card) <= 0:
+					continue
+
+				self.mouse.wheel_scroll_element_into_view(card)
+				self.move_to_and_click(card)
+				done += 1
+				time.sleep(random.uniform(1, 2))
+				self.driver.switch_to.window(self.driver.current_window_handle)
+			except StaleElementReferenceException:
+				continue
+			except (NoSuchElementException, TimeoutException):
+				continue
+
+		print(f"[INFO] Extra cards: {len(extra_cards)} mili, {done} click ki gayi")
+
+		self.tab_utils.close_all_other_tabs()
 		self.mouse.wheel_scroll_to_top()
 
 	def complete_required_searches(self, max_rounds: int = 6):
@@ -225,6 +328,30 @@ class RewardsTaskUtils:
 
 		return points_earned, max_pts
 
+	def _occasionally_open_result(self, probability: float = 0.14):
+		"""Kabhi-kabhi pehla search result kholke padhta hai (insaan jaise),
+		phir wapas aa jata hai. Sirf bing search results page pe hota hai."""
+		if random.random() > probability:
+			return
+
+		if not (self.driver.current_url or "").startswith("https://www.bing.com/search"):
+			return
+
+		try:
+			links = self.driver.find_elements(By.CSS_SELECTOR, "#b_results h2 a")
+
+			if not links:
+				return
+
+			self.move_to_and_click(links[0])
+			time.sleep(random.uniform(1.5, 4.5))
+			self.driver.back()
+			time.sleep(random.uniform(1, 2))
+			self.tab_utils.ensure_focus()
+			print("[INFO] Ek result padh ke wapas aa gaye (human-like dwell)")
+		except Exception:
+			pass
+
 	def human_result_dwell(self):
 		"""Linger on a results page the way a person skimming results does.
 
@@ -246,6 +373,9 @@ class RewardsTaskUtils:
 			time.sleep(random.uniform(1, 3))
 			self.mouse.wheel_scroll_to_top()
 
+		# Kabhi-kabhi ek result khud kholke padhta hai (human-like).
+		self._occasionally_open_result()
+
 		if random.random() < 0.12:
 			# Occasionally get absorbed in a result for a while.
 			time.sleep(random.uniform(12, 30))
@@ -265,27 +395,53 @@ class RewardsTaskUtils:
 				llm_utils.get_random_noun(), num_queries=count
 			)
 		):
-			self.keyboard.send_keys(f"{query} -noai{Keys.ENTER}")
+			# Kabhi-kabhi normal query (bina -noai suffix), kabhi suffix ke
+			# saath — insaan har baar same pattern nahi rakhta. "-noai" AI
+			# answer band karta hai, isliye zyada tar isi ke saath.
+			if random.random() < 0.85:
+				typed_query = f"{query} -noai"
+			else:
+				typed_query = query
+
+			self.keyboard.send_keys(f"{typed_query}{Keys.ENTER}")
 
 			self.human_result_dwell()
 
-			try: self.wait_for_then_click(self.elements.get_clear_bing_search_query_button)
-			except StaleElementReferenceException:
-				print(f"[WARNING] StaleElementReferenceException when trying to click the clear button for query {i+1}. Trying again...")
+			# Clear button click — robust: stale/na-milne par 1 retry, phir
+			# aage badho (query re-type ho jati hai, run kabhi nahi rukta).
+			try:
 				self.wait_for_then_click(self.elements.get_clear_bing_search_query_button)
+			except (StaleElementReferenceException, TimeoutException) as exc:
+				print(f"[WARNING] Clear button issue ({type(exc).__name__}), retrying...")
+				try:
+					self.click_with_stale_retry(self.elements.get_clear_bing_search_query_button, retries=2)
+				except (StaleElementReferenceException, TimeoutException, NoSuchElementException):
+					print("[WARNING] Clear button nahi mila — agla query type hote hi update ho jayegi.")
 
 		self.driver.get("https://rewards.bing.com/")
 		self.tab_utils.ensure_focus()
 
-	def claim_bonus_points(self):
+	def claim_bonus_points(self, max_rounds: int = 3):
+		"""'Ready to claim' bonus claim karo — kuch din me 2-3 claim ek saath
+		aate hain, isliye loop me sab nikal leta hai (max 3 rounds)."""
 		self.switch_to_dashboard()
 
-		self.wait_for_then_click(self.elements.get_bonus_button_on_dashboard)
+		for round_number in range(1, max_rounds + 1):
+			try:
+				self.click_with_stale_retry(self.elements.get_bonus_button_on_dashboard, retries=2)
+			except (TimeoutException, NoSuchElementException):
+				if round_number == 1:
+					print("[WARNING] Koi 'Ready to claim' bonus nahi mila (normal bhi ho sakta hai).")
+				break
 
-		try:
-			self.wait_for_then_click(self.elements.get_claim_bonus_points_button)
-		except TimeoutException:
-			print("[WARNING] Could not find the 'Claim Bonus Points' button. There are likely no bonus points to claim at this time.")
+			try:
+				self.click_with_stale_retry(self.elements.get_claim_bonus_points_button, retries=2)
+				print(f"[OK] Bonus claimed (round {round_number})")
+			except (TimeoutException, NoSuchElementException) as exc:
+				print(f"[WARNING] Round {round_number}: claim button nahi mila ({type(exc).__name__}).")
+				break
+
+			time.sleep(random.uniform(1.5, 3))
 
 	def complete_all_tasks(self):
 		# Each task is run independently. The Rewards UI differs by market and
@@ -296,7 +452,11 @@ class RewardsTaskUtils:
 			("Explore on Bing", self.complete_explore_on_bing_tasks),
 			("Visual search", self.complete_visual_search),
 			("Misc cards", self.complete_misc_cards),
+			("Extra cards (popular/trending)", self.complete_extra_cards),
 			("Required searches", self.complete_required_searches),
+			# Searches complete hone ke baad kuch cards + bonus unlock hote hain.
+			("Misc cards (2nd pass)", self.complete_misc_cards),
+			("Extra cards (2nd pass)", self.complete_extra_cards),
 			("Bonus points", self.claim_bonus_points),
 		)
 
@@ -314,3 +474,34 @@ class RewardsTaskUtils:
 				self.tab_utils.close_all_other_tabs()
 			except Exception:
 				pass
+
+			# Tasks ke beech chhota natural pause (insaan ek kaam se dusre
+			# kaam pe jaata hai turant nahi).
+			time.sleep(random.uniform(0.6, 1.6))
+
+		# Run ke end me points ka summary log karo (sirf reporting — kuch claim
+		# nahi hota).
+		self.log_points_summary()
+
+	def log_points_summary(self):
+		"""Run khatam hone ke baad points breakdown kholke total print karta
+		hai — aapko dikhega kitne points mile. Isme kuch claim nahi hota."""
+		try:
+			self.switch_to_earn_page()
+			self.wait_for_then_click(self.elements.get_points_breakdown_button, timeout=30)
+			sidebar = self.elements.get_sidebar_section()
+			time.sleep(random.uniform(1, 2))
+
+			lines = [line.strip() for line in (sidebar.text or "").splitlines() if line.strip()]
+
+			print("\n===== POINTS SUMMARY =====")
+			for line in lines[:25]:
+				print(f"  {line}")
+			print("==========================\n")
+
+			try:
+				self.click_with_stale_retry(self.elements.get_close_button_on_points_breakdown, retries=2)
+			except Exception:
+				pass
+		except Exception as exc:
+			print(f"[WARNING] Points summary nahi mila: {type(exc).__name__}")
